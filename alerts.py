@@ -93,17 +93,22 @@ def parse_row(row: Dict[str, str], line_no: int, warn: Warn) -> Optional[Tuple[s
 
 
 def dedupe(rows: List[Tuple[str, Day]], warn: Warn) -> Dict[str, List[Day]]:
-    """D2: identical duplicates collapse silently; a host-day with conflicting
-    rows is dropped (one warning). Returns each host's days sorted by date."""
+    """D2: identical duplicates collapse silently; a host-day whose rows disagree
+    on used_gb/total_gb is dropped (one warning). D13: rows that disagree only on
+    inode_pct keep the day with inode unknown. Returns each host's days sorted by date."""
     by_key: Dict[Tuple[str, datetime.date], set] = {}
     for host, day in rows:
         by_key.setdefault((host, day.date), set()).add(day)  # Day is hashable (frozen)
     series: Dict[str, List[Day]] = {}
     for (host, date), versions in by_key.items():
+        day = next(iter(versions))
         if len(versions) > 1:
-            warn(f"{host} {date.isoformat()}: {len(versions)} conflicting rows, day dropped")
-            continue
-        series.setdefault(host, []).append(next(iter(versions)))
+            if len({(d.used_gb, d.total_gb) for d in versions}) > 1:
+                warn(f"{host} {date.isoformat()}: {len(versions)} conflicting rows, day dropped")
+                continue
+            warn(f"{host} {date.isoformat()}: conflicting inode_pct, inode treated as unknown")
+            day = Day(date, day.used_gb, day.total_gb, None)
+        series.setdefault(host, []).append(day)
     for days in series.values():
         days.sort(key=lambda d: d.date)
     return series
@@ -123,7 +128,8 @@ def parse_usage(lines: Iterable[str], warn: Warn) -> Dict[str, List[Day]]:
     for fields in reader:
         if not any(f.strip() for f in fields):  # blank line
             continue
-        if len(fields) < len(names):
+        extra = fields[len(names):]  # trailing empty fields (e.g. "...,62,") are harmless
+        if len(fields) < len(names) or any(f.strip() for f in extra):  # "1,500" unquoted shifts columns
             warn(f"line {reader.line_num}: expected {len(names)} fields, got {len(fields)}, row skipped")
             continue
         parsed = parse_row(dict(zip(names, fields)), reader.line_num, warn)
@@ -143,7 +149,12 @@ RULE_PARAMS = {  # type -> {param: kind}; "int" = whole number >= 1
 
 def is_number(x: object) -> bool:
     # bool is a subclass of int in Python, so exclude it explicitly (D9)
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    if not isinstance(x, (int, float)) or isinstance(x, bool):
+        return False
+    try:
+        return math.isfinite(x)
+    except OverflowError:  # JSON ints have no size limit: 10**400 can't become a float
+        return False
 
 
 def validate_rule(raw: object, index: int, warn: Warn) -> Optional[dict]:
@@ -168,7 +179,7 @@ def validate_rule(raw: object, index: int, warn: Warn) -> Optional[dict]:
         warn(f"{where}: missing or invalid host, skipped")
         return None
     rtype = raw.get("type")
-    if rtype not in RULE_PARAMS:
+    if not isinstance(rtype, str) or rtype not in RULE_PARAMS:  # a list/dict type would crash the dict lookup
         warn(f"{where}: unknown type {rtype!r}, skipped")
         return None
 
@@ -348,7 +359,7 @@ def evaluate_all(rules: List[dict], series: Dict[str, List[Day]], warn: Warn) ->
     for rule in rules:
         days = series.get(rule["host"])
         if not days:
-            warn(f"rule {rule['id']}: host {rule['host']!r} not found in disk usage data")
+            warn(f"rule {rule['id']}: no usable rows for host {rule['host']!r} in disk usage data")
             continue
         description = describe(rule)
         for date in EVALUATORS[rule["type"]](rule, days):
@@ -383,7 +394,7 @@ def main(argv: List[str]) -> int:
             rules = parse_rules(f.read(), warn)
         with open(usage_path, encoding="utf-8-sig", newline="") as f:
             series = parse_usage(f, warn)
-    except (OSError, UnicodeDecodeError, InputError) as e:
+    except (OSError, UnicodeDecodeError, csv.Error, InputError) as e:  # csv.Error: e.g. unclosed quote
         print(f"error: {e}", file=sys.stderr)
         return 1
 

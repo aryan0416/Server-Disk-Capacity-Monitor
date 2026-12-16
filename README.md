@@ -11,7 +11,7 @@ Python 3.8+, standard library only, nothing to install.
 Exit codes: 0 ok, 1 unusable input file, 2 wrong arguments. The brief's sample input stops at 09-03, so
 `disk_usage.csv` here extends it (rows deliberately out of order) to reproduce the brief's four output lines exactly.
 
-## Decisions (referenced as D1-D12 in the code)
+## Decisions (referenced as D1-D13 in the code)
 Principle: compute only from data I have. **Impossible** values are discarded, **unresolvable** data is discarded,
 **doubtful but possible** values are kept with a warning. A bad row or rule never stops the run; a bad file does.
 
@@ -29,6 +29,7 @@ Principle: compute only from data I have. **Impossible** values are discarded, *
 | D10 | Output order | Date, then numeric ids numerically ("2" < "10"), other ids after as text; ties by host. |
 | D11 | Number format | Shortest form: 85.0 -> "85", 85.5 -> "85.5". |
 | D12 | Empty input | Header-only CSV: no alerts, exit 0. Completely empty file: error, exit 1. |
+| D13 | Duplicates differing only in inode_pct | Keep the day, inode unknown, one warning (disk rules must still see it). |
 
 ## How I used the assistant
 I used two Claude sessions. In a Claude Project set up as a mentor, I went through the brief: for each ambiguity it
@@ -43,8 +44,8 @@ against the sample output".
   already badly diverged would never alert. Caught in review; I chose "every rule starts armed" (D3).
 - **Missing shared edge trigger.** The proposed design copied the false -> true logic into three rules, although D5
   says they share it. Caught in review; one `rising_edges()` helper instead.
-- **A summary that contradicted my own decisions.** The first principle paragraph conflicted with D2, D7 and D9.
-  Found by checking it line by line against the decision log; rewritten as impossible / unresolvable / doubtful.
+- **Date parsing.** It said `date.fromisoformat` was enough and missed that Python 3.11+ also accepts `20260901`,
+  so the tool could behave differently on another laptop. Found by a parsing test; added a strict YYYY-MM-DD check.
 - **A wrong prediction.** For one days_to_full check the assistant predicted day 10; the tool gave day 11, and
   working it by hand showed the code was right. That is why I verify by running, not by trusting.
 
