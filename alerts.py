@@ -1,9 +1,4 @@
-"""Server Disk Capacity Monitor - Wissen campus assessment.
 
-Usage:  python alerts.py disk_usage.csv rules.json
-Python 3.8+, standard library only. Alerts go to stdout, warnings to stderr.
-Decision ids (D1..D12) refer to the decisions log in the README.
-"""
 import csv
 import datetime
 import json
